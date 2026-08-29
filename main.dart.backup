@@ -1,0 +1,674 @@
+﻿import 'package:flutter/material.dart';
+import 'models/material_record.dart';
+import 'models/cotizacion_record.dart';
+import 'services/storage.dart';
+import 'utils/helpers.dart';
+
+void main() {
+  runApp(const Cotizador3DApp());
+}
+
+class Cotizador3DApp extends StatelessWidget {
+  const Cotizador3DApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Cotizador 3D',
+      theme: ThemeData.dark(),
+      home: const HomePage(),
+    );
+  }
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _selectedIndex = 0;
+
+  static const List<Widget> _pages = <Widget>[
+    CalculadoraPage(),
+    MaterialesPage(),
+    HistorialPage(),
+  ];
+
+  void _onItemTapped(int index) {
+    setState(() {
+      _selectedIndex = index;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Cotizador 3D'),
+        centerTitle: true,
+      ),
+      body: _pages[_selectedIndex],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: _onItemTapped,
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.calculate),
+            label: 'Calculadora',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.inventory),
+            label: 'Materiales',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.history),
+            label: 'Historial',
+          ),
+        ],
+      ),
+    );
+  }
+}
+class CalculadoraPage extends StatefulWidget {
+  const CalculadoraPage({super.key});
+
+  @override
+  State<CalculadoraPage> createState() => _CalculadoraPageState();
+}
+
+class _CalculadoraPageState extends State<CalculadoraPage> {
+  final TextEditingController cantidadController = TextEditingController();
+  final TextEditingController precioController = TextEditingController();
+  final TextEditingController horasController = TextEditingController();
+  final TextEditingController consumoController = TextEditingController();
+  final TextEditingController precioKwhController = TextEditingController();
+  final TextEditingController valorMaquinaController = TextEditingController();
+  final TextEditingController vidaUtilController = TextEditingController();
+  final TextEditingController repuestosController = TextEditingController();
+  final TextEditingController margenController = TextEditingController();
+  final TextEditingController tasaCambioController = TextEditingController();
+  final TextEditingController tipoController = TextEditingController();
+  final TextEditingController colorController = TextEditingController();
+
+  List<MaterialRecord> materiales = [];
+  MaterialRecord? materialSeleccionado;
+
+  String unidadSeleccionada = 'kg';
+  String monedaSeleccionada = 'USD';
+
+  double costoMaterial = 0;
+  double costoElectricidad = 0;
+  double costoMaquina = 0;
+  double subtotal = 0;
+  double ganancia = 0;
+  double precioFinalUsd = 0;
+  double costoTotal = 0;
+
+  String mensajeError = '';
+
+  @override
+  void initState() {
+    super.initState();
+    cargarMateriales();
+  }
+
+  Future<void> cargarMateriales() async {
+    final loadedMateriales = await StorageService.cargarMateriales();
+    setState(() {
+      materiales = loadedMateriales;
+    });
+  }
+
+  void seleccionarMaterial(MaterialRecord? material) {
+    setState(() {
+      materialSeleccionado = material;
+
+      if (material != null) {
+        tipoController.text = material.tipo;
+        colorController.text = material.colorNombre;
+        precioController.text = material.precio.toStringAsFixed(2);
+        unidadSeleccionada = material.unidad;
+      } else {
+        tipoController.clear();
+        colorController.clear();
+        precioController.clear();
+        unidadSeleccionada = 'kg';
+      }
+    });
+  }
+
+  void calcularCosto() {
+    final cantidad = double.tryParse(cantidadController.text) ?? 0;
+    final precioMaterial = double.tryParse(precioController.text) ?? 0;
+    final horas = double.tryParse(horasController.text) ?? 0;
+    final consumo = double.tryParse(consumoController.text) ?? 0;
+    final precioKwh = double.tryParse(precioKwhController.text) ?? 0;
+    final valorMaquina = double.tryParse(valorMaquinaController.text) ?? 0;
+    final vidaUtil = double.tryParse(vidaUtilController.text) ?? 0;
+    final repuestos = double.tryParse(repuestosController.text) ?? 0;
+    final margen = double.tryParse(margenController.text) ?? 0;
+    final tasaCambio = double.tryParse(tasaCambioController.text) ?? 1;
+
+    if (tipoController.text.trim().isEmpty || colorController.text.trim().isEmpty) {
+      setState(() {
+        mensajeError = 'Selecciona o ingresa un tipo y color de material.';
+      });
+      return;
+    }
+
+    if (cantidad <= 0 ||
+        precioMaterial <= 0 ||
+        horas <= 0 ||
+        consumo <= 0 ||
+        precioKwh <= 0 ||
+        valorMaquina <= 0 ||
+        vidaUtil <= 0 ||
+        repuestos < 0 ||
+        margen < 0) {
+      setState(() {
+        mensajeError = 'Completa correctamente todos los campos numéricos.';
+      });
+      return;
+    }
+
+    if (monedaSeleccionada != 'USD' && tasaCambio <= 0) {
+      setState(() {
+        mensajeError = 'Ingresa una tasa de cambio válida.';
+      });
+      return;
+    }
+
+    final nuevoCostoMaterial = unidadSeleccionada == 'litro'
+        ? precioMaterial * cantidad
+        : (precioMaterial / 1000) * cantidad;
+
+    final nuevoCostoElectricidad = horas * consumo * precioKwh;
+    final costoMaquinaPorHora = valorMaquina / vidaUtil;
+    final nuevoCostoMaquina = horas * costoMaquinaPorHora;
+
+    final nuevoSubtotal =
+        nuevoCostoMaterial + nuevoCostoElectricidad + nuevoCostoMaquina + repuestos;
+
+    final nuevaGanancia = nuevoSubtotal * (margen / 100);
+    final nuevoPrecioFinalUsd = nuevoSubtotal + nuevaGanancia;
+
+    double nuevoCostoTotal = nuevoPrecioFinalUsd;
+    if (monedaSeleccionada != 'USD') {
+      nuevoCostoTotal = nuevoPrecioFinalUsd * tasaCambio;
+    }
+
+    setState(() {
+      costoMaterial = nuevoCostoMaterial;
+      costoElectricidad = nuevoCostoElectricidad;
+      costoMaquina = nuevoCostoMaquina;
+      subtotal = nuevoSubtotal;
+      ganancia = nuevaGanancia;
+      precioFinalUsd = nuevoPrecioFinalUsd;
+      costoTotal = nuevoCostoTotal;
+      mensajeError = '';
+    });
+  }
+
+  Future<void> guardarCotizacion() async {
+    if (costoTotal <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Calcula el costo antes de guardar')),
+      );
+      return;
+    }
+
+    final descripcionMaterial = materialSeleccionado != null
+        ? '${materialSeleccionado!.tipo} - ${materialSeleccionado!.colorNombre}'
+        : '${tipoController.text.trim()} - ${colorController.text.trim()}';
+
+    final registro = CotizacionRecord(
+      fecha: DateTime.now().toIso8601String(),
+      material: descripcionMaterial,
+      precio: costoTotal,
+      moneda: monedaSeleccionada,
+    );
+
+    final historial = await StorageService.cargarCotizaciones();
+    await StorageService.guardarCotizaciones([...historial, registro]);
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Cotización guardada en historial')),
+    );
+  }
+
+  @override
+  void dispose() {
+    cantidadController.dispose();
+    precioController.dispose();
+    horasController.dispose();
+    consumoController.dispose();
+    precioKwhController.dispose();
+    valorMaquinaController.dispose();
+    vidaUtilController.dispose();
+    repuestosController.dispose();
+    margenController.dispose();
+    tasaCambioController.dispose();
+    tipoController.dispose();
+    colorController.dispose();
+    super.dispose();
+  }
+
+  Widget campoNumero({
+    required TextEditingController controller,
+    required String label,
+    bool readOnly = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: TextField(
+        controller: controller,
+        readOnly: readOnly,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(labelText: label),
+      ),
+    );
+  }
+
+  Widget filaResultado(String titulo, String valor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(titulo),
+          Text(
+            valor,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final simbolo = simboloMoneda(monedaSeleccionada);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16.0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Calculadora',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 16),
+
+          DropdownButtonFormField<MaterialRecord?>(
+            initialValue: materialSeleccionado,
+            decoration: const InputDecoration(labelText: 'Material guardado'),
+            items: [
+              const DropdownMenuItem<MaterialRecord?>(
+                value: null,
+                child: Text('Ingresar material manual'),
+              ),
+              ...materiales.map((material) {
+                return DropdownMenuItem<MaterialRecord?>(
+                  value: material,
+                  child: Text('${material.tipo} - ${material.colorNombre}'),
+                );
+              }),
+            ],
+            onChanged: seleccionarMaterial,
+          ),
+
+          const SizedBox(height: 16),
+          TextField(
+            controller: tipoController,
+            decoration: const InputDecoration(labelText: 'Tipo de material'),
+          ),
+
+          const SizedBox(height: 16),
+          TextField(
+            controller: colorController,
+            decoration: const InputDecoration(labelText: 'Color'),
+          ),
+
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            initialValue: unidadSeleccionada,
+            decoration: const InputDecoration(labelText: 'Unidad'),
+            items: const [
+              DropdownMenuItem(value: 'kg', child: Text('Kg / gramos')),
+              DropdownMenuItem(value: 'litro', child: Text('Litro')),
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() {
+                unidadSeleccionada = value;
+              });
+            },
+          ),
+
+          const SizedBox(height: 16),
+          campoNumero(
+            controller: cantidadController,
+            label: unidadSeleccionada == 'litro'
+                ? 'Cantidad usada (litros)'
+                : 'Peso de la pieza (gramos)',
+          ),
+
+          campoNumero(
+            controller: precioController,
+            label: unidadSeleccionada == 'litro'
+                ? 'Precio por litro'
+                : 'Precio por kg',
+          ),
+
+          campoNumero(
+            controller: horasController,
+            label: 'Horas de impresión',
+          ),
+
+          campoNumero(
+            controller: consumoController,
+            label: 'Consumo real de la máquina (kWh)',
+          ),
+
+          campoNumero(
+            controller: precioKwhController,
+            label: 'Precio del kWh',
+          ),
+
+          campoNumero(
+            controller: valorMaquinaController,
+            label: 'Valor de la máquina',
+          ),
+
+          campoNumero(
+            controller: vidaUtilController,
+            label: 'Vida útil estimada (horas)',
+          ),
+
+          campoNumero(
+            controller: repuestosController,
+            label: 'Repuestos',
+          ),
+
+          campoNumero(
+            controller: margenController,
+            label: 'Margen de ganancia (%)',
+          ),
+
+          DropdownButtonFormField<String>(
+            initialValue: monedaSeleccionada,
+            decoration: const InputDecoration(labelText: 'Moneda'),
+            items: const [
+              DropdownMenuItem(value: 'USD', child: Text('USD')),
+              DropdownMenuItem(value: 'EUR', child: Text('EUR')),
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() {
+                monedaSeleccionada = value;
+              });
+            },
+          ),
+
+          const SizedBox(height: 16),
+
+          if (monedaSeleccionada != 'USD')
+            campoNumero(
+              controller: tasaCambioController,
+              label: 'Tasa de cambio',
+            ),
+
+          const SizedBox(height: 8),
+          ElevatedButton(
+            onPressed: calcularCosto,
+            child: const Text('Calcular'),
+          ),
+
+          const SizedBox(height: 12),
+          ElevatedButton(
+            onPressed: guardarCotizacion,
+            child: const Text('Guardar en historial'),
+          ),
+
+          const SizedBox(height: 16),
+
+          if (mensajeError.isNotEmpty)
+            Text(
+              mensajeError,
+              style: const TextStyle(color: Colors.red),
+            ),
+
+          if (mensajeError.isEmpty && costoTotal > 0) ...[
+            const SizedBox(height: 12),
+            filaResultado('Costo material', '$simbolo${costoMaterial.toStringAsFixed(2)}'),
+            filaResultado('Costo electricidad', '$simbolo${costoElectricidad.toStringAsFixed(2)}'),
+            filaResultado('Costo máquina', '$simbolo${costoMaquina.toStringAsFixed(2)}'),
+            filaResultado('Subtotal', '$simbolo${subtotal.toStringAsFixed(2)}'),
+            filaResultado('Ganancia', '$simbolo${ganancia.toStringAsFixed(2)}'),
+            filaResultado('Precio final USD', '\$${precioFinalUsd.toStringAsFixed(2)}'),
+            const SizedBox(height: 12),
+            Text(
+              'Costo total: $simbolo${costoTotal.toStringAsFixed(2)}',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class MaterialesPage extends StatefulWidget {
+  const MaterialesPage({super.key});
+
+  @override
+  State<MaterialesPage> createState() => _MaterialesPageState();
+}
+
+class _MaterialesPageState extends State<MaterialesPage> {
+  final TextEditingController tipoController = TextEditingController();
+  final TextEditingController colorController = TextEditingController();
+  final TextEditingController precioController = TextEditingController();
+  final TextEditingController unidadController = TextEditingController();
+
+  List<MaterialRecord> materiales = [];
+
+  @override
+  void initState() {
+    super.initState();
+    cargarMateriales();
+  }
+
+  Future<void> cargarMateriales() async {
+    final loadedMateriales = await StorageService.cargarMateriales();
+    setState(() {
+      materiales = loadedMateriales;
+    });
+  }
+
+  Future<void> agregarMaterial() async {
+    final tipo = tipoController.text.trim();
+    final color = colorController.text.trim();
+    final precio = double.tryParse(precioController.text) ?? 0;
+    final unidad = unidadController.text.trim().isEmpty
+        ? unidadPorTipo(tipo)
+        : unidadController.text.trim();
+
+    if (tipo.isEmpty || color.isEmpty || !esValorValido(precio)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Completa todos los campos correctamente')),
+      );
+      return;
+    }
+
+    final nuevoMaterial = MaterialRecord(
+      tipo: tipo,
+      colorNombre: color,
+      precio: precio,
+      unidad: unidad,
+    );
+
+    setState(() {
+      materiales.add(nuevoMaterial);
+    });
+
+    await StorageService.guardarMateriales(materiales);
+    if (!mounted) return;
+
+    tipoController.clear();
+    colorController.clear();
+    precioController.clear();
+    unidadController.clear();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Material agregado')),
+    );
+  }
+
+  Future<void> eliminarMaterial(int index) async {
+    setState(() {
+      materiales.removeAt(index);
+    });
+    await StorageService.guardarMateriales(materiales);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16.0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Materiales',
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: tipoController,
+            decoration: const InputDecoration(labelText: 'Tipo de material'),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: colorController,
+            decoration: const InputDecoration(labelText: 'Color'),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: precioController,
+            decoration: const InputDecoration(labelText: 'Precio'),
+            keyboardType: TextInputType.number,
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: unidadController,
+            decoration: const InputDecoration(labelText: 'Unidad (kg, litro, etc.)'),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton(
+            onPressed: agregarMaterial,
+            child: const Text('Agregar Material'),
+          ),
+          const SizedBox(height: 24),
+          const Text(
+            'Materiales guardados',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          if (materiales.isEmpty)
+            const Text('No hay materiales guardados aÃºn'),
+          if (materiales.isNotEmpty)
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: materiales.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final material = materiales[index];
+                return Card(
+                  child: ListTile(
+                    title: Text('${material.tipo} - ${material.colorNombre}'),
+                    subtitle: Text('${material.precio.toStringAsFixed(2)} / ${material.unidad}'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete),
+                      onPressed: () => eliminarMaterial(index),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class HistorialPage extends StatefulWidget {
+  const HistorialPage({super.key});
+
+  @override
+  State<HistorialPage> createState() => _HistorialPageState();
+}
+
+class _HistorialPageState extends State<HistorialPage> {
+  List<CotizacionRecord> cotizaciones = [];
+
+  @override
+  void initState() {
+    super.initState();
+    cargarCotizaciones();
+  }
+
+  Future<void> cargarCotizaciones() async {
+    final loadedCotizaciones = await StorageService.cargarCotizaciones();
+    setState(() {
+      cotizaciones = loadedCotizaciones;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(16.0),
+      child: cotizaciones.isEmpty
+          ? const Center(
+              child: Text('No hay cotizaciones guardadas'),
+            )
+          : ListView.builder(
+              itemCount: cotizaciones.length,
+              itemBuilder: (context, index) {
+                final cotizacion = cotizaciones[index];
+                return Card(
+                  child: ListTile(
+                    title: Text(cotizacion.material),
+                    subtitle: Text(cotizacion.fecha),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${simboloMoneda(cotizacion.moneda)}${cotizacion.precio.toStringAsFixed(2)}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          icon: const Icon(Icons.delete, color: Colors.red),
+                          onPressed: () async {
+                            cotizaciones.removeAt(index);
+                            await StorageService.guardarCotizaciones(cotizaciones);
+                            setState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+
+
